@@ -22,6 +22,18 @@ use crate::{
     },
 };
 
+pub(crate) fn input_debug_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("DESKDIVE_DEBUG_INPUT").as_deref() == Ok("1"))
+}
+
+pub(crate) fn input_debug(message: std::fmt::Arguments<'_>) {
+    if input_debug_enabled() {
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "deskdive input: {message}");
+    }
+}
+
 pub async fn hud_self_check(
     desktop: &dyn DesktopBackend,
     overlay: &dyn Overlay,

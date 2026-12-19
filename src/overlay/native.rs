@@ -1387,6 +1387,17 @@ impl<S: Surfaces> Hud<S> {
         if old_stop || displayed_stop || current_stop {
             return self.emit(OverlayEvent::StopClicked);
         }
+        if matches!(state, PillState::Reviewing(_)) && crate::diagnostics::input_debug_enabled() {
+            let hit = match event {
+                Some(OverlayEvent::ConfirmClicked(_)) => "confirm",
+                Some(OverlayEvent::CancelClicked(_)) => "cancel",
+                _ => "other",
+            };
+            crate::diagnostics::input_debug(format_args!(
+                "review click local={local:?} hit={hit} source={source:?} settled={confirm_settled} predates={predates} current={current} hidden={} deferred={} retired={} mapped={}",
+                self.hidden, self.deferred, self.retired, self.mapped,
+            ));
+        }
         if self.hidden != 0
             || predates
             || point != local

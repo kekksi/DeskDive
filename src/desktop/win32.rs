@@ -24,7 +24,7 @@ use windows_sys::{
 
 use super::*;
 use gdi::{Dib, PhysicalPixels};
-pub(crate) use input::{is_own_input, take_overlay_press};
+pub(crate) use input::{is_own_input, set_debug_input_windows, take_overlay_press};
 
 pub(crate) const PILL_PROPERTY: PCWSTR = w!("DeskDive.Pill");
 // Back-to-back VK_PACKET bursts drop or repeat characters in Win11 Notepad; 5 ms still fails, 10 ms holds, 15 ms adds margin.

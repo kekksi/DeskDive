@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::desktop::{InputEvent, InputKind, InputSource};
+use crate::diagnostics::input_debug;
 use crate::models::{BrainEvent, BrainInput, BudgetGuard, Ctx, Output, Pcm, SpeechEvent};
 use crate::overlay::{HudContext, HudCue, HudCueKind, HudPhase, OverlayEvent, PillState, Scene};
 
@@ -313,6 +314,9 @@ impl Owner {
             tokio::select! {
                 biased;
                 _ = async { tokio::time::sleep_until(deadline.unwrap()).await }, if deadline.is_some() => {
+                    if has_pending {
+                        input_debug(format_args!("pause reason=review expired"));
+                    }
                     self.pause_with_error(if has_pending {
                         "Confirmation expired. The action was cancelled.".into()
                     } else {
@@ -570,6 +574,7 @@ impl Owner {
                 let result = if self.status.state == Terminated {
                     Err(ControlError::Blocked(Terminated))
                 } else {
+                    input_debug(format_args!("pause reason=control request"));
                     self.interrupt(Paused).await
                 };
                 let _ = reply.send(result);
@@ -633,6 +638,7 @@ impl Owner {
             }
             OverlayEvent::CancelEdit => {
                 if self.status.state == Editing {
+                    input_debug(format_args!("pause reason=edit cancelled"));
                     let _ = self.interrupt(Paused).await;
                 }
             }
@@ -704,6 +710,7 @@ impl Owner {
                 }
                 self.last_escape = Some(event);
                 if !matches!(self.status.state, Paused | Terminated) {
+                    input_debug(format_args!("pause reason=takeover key (Escape)"));
                     let _ = self.interrupt(Paused).await;
                 }
                 return;
@@ -726,24 +733,29 @@ impl Owner {
                         .await;
                         return;
                     }
-                    _ => pressed,
+                    _ => pressed.then_some("key"),
                 }
             }
-            InputKind::Key { pressed, .. } => pressed,
+            InputKind::Key { pressed, .. } => pressed.then_some("key"),
             // The user must be able to move the pointer to a trusted decision.
-            InputKind::Motion { dx, dy } => {
-                running
-                    && dx.hypot(dy) > self.config.deadband_px
-                    && self.overlay.active_trusted().is_none()
-            }
+            InputKind::Motion { dx, dy } => (running
+                && dx.hypot(dy) > self.config.deadband_px
+                && self.overlay.active_trusted().is_none())
+            .then_some("motion"),
             InputKind::Button {
                 pressed,
                 on_overlay,
                 ..
-            } => pressed && !on_overlay,
-            InputKind::Scroll { delta } => delta != 0,
+            } => (pressed && !on_overlay).then_some("button"),
+            InputKind::Scroll { delta } => (delta != 0).then_some("scroll"),
         };
-        if takeover && (running || self.status.state == Reviewing) {
+        if let Some(kind) = takeover
+            && (running || self.status.state == Reviewing)
+        {
+            input_debug(format_args!(
+                "pause reason=takeover {kind} state={:?}",
+                self.status.state
+            ));
             let _ = self.interrupt(Paused).await;
         }
     }
@@ -783,6 +795,7 @@ impl Owner {
             }
             Pause => {
                 if self.status.state != Terminated {
+                    input_debug(format_args!("pause reason=quick panel request"));
                     let _ = self.interrupt(Paused).await;
                 }
             }

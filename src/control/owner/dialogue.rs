@@ -1290,6 +1290,7 @@ impl Owner {
                         .await
                         .is_err()
                     {
+                        input_debug(format_args!("pause reason=cancelled turn cleanup failed"));
                         let _ = self.interrupt(Paused).await;
                     } else {
                         self.start_playback();
@@ -1579,6 +1580,7 @@ impl Owner {
                         return;
                     }
                     "cancel" | "取消" => {
+                        input_debug(format_args!("pause reason=voice cancel"));
                         let _ = self.interrupt(Paused).await;
                         return;
                     }

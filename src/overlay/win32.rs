@@ -35,7 +35,7 @@ use super::*;
 use crate::desktop::win32::{
     PILL_PROPERTY, exclude_from_capture,
     gdi::{Dib, PhysicalPixels},
-    is_own_input, take_overlay_press,
+    is_own_input, set_debug_input_windows, take_overlay_press,
 };
 
 const CLASS: PCWSTR = w!("DeskDive.Layer");
@@ -426,6 +426,7 @@ impl Windows {
             s.pill = pill.hwnd;
             s.panel = panel.hwnd;
         });
+        set_debug_input_windows(canvas.hwnd, pill.hwnd, panel.hwnd);
         Ok(Self {
             wake: Arc::new(Mutex::new(canvas.hwnd as isize)),
             canvas,
@@ -650,6 +651,7 @@ impl Surfaces for Windows {
 
 impl Drop for Windows {
     fn drop(&mut self) {
+        set_debug_input_windows(null_mut(), null_mut(), null_mut());
         *self.wake.lock().unwrap() = 0;
         let _ = self.set_editing(false);
         PENDING.with_borrow_mut(|s| *s = Pending::default());

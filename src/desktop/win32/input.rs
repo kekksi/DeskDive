@@ -5,12 +5,13 @@ use std::sync::mpsc;
 
 use tokio::sync::broadcast;
 use windows_sys::Win32::{
-    Foundation::{LRESULT, POINT, WAIT_FAILED, WPARAM},
+    Foundation::{LRESULT, POINT, RECT, WAIT_FAILED, WPARAM},
     System::LibraryLoader::GetModuleHandleW,
     UI::Input::KeyboardAndMouse::*,
 };
 
 use super::*;
+use crate::diagnostics::{input_debug, input_debug_enabled};
 use win32_plan::{
     absolute, is_extended_key,
     overlay_presses::{self, OverlayPress},
@@ -23,6 +24,29 @@ const MARKER: usize = 0x4444_5645;
 // while the HUD thread is still waiting to dispatch its messages.
 static OVERLAY_PRESSES: Mutex<VecDeque<OverlayPress>> = Mutex::new(VecDeque::new());
 
+static DEBUG_WINDOWS: Mutex<[usize; 3]> = Mutex::new([0; 3]);
+
+pub(crate) fn set_debug_input_windows(canvas: HWND, pill: HWND, panel: HWND) {
+    if input_debug_enabled() {
+        *DEBUG_WINDOWS.lock().unwrap() = [canvas as usize, pill as usize, panel as usize];
+    }
+}
+
+fn debug_window(raw: usize) -> impl std::fmt::Debug {
+    let hwnd = raw as HWND;
+    let mut bounds = RECT::default();
+    let bounds = (unsafe { GetWindowRect(hwnd, &mut bounds) } != 0).then_some((
+        bounds.left,
+        bounds.top,
+        bounds.right,
+        bounds.bottom,
+    ));
+    let transparent = bounds
+        .map(|_| (unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32) & WS_EX_TRANSPARENT != 0);
+    let visible = unsafe { IsWindowVisible(hwnd) } != 0;
+    (hwnd, transparent, visible, bounds)
+}
+
 pub(crate) fn take_overlay_press(hwnd: HWND, x: i32, y: i32) -> Option<Instant> {
     let mut point = POINT { x, y };
     unsafe {
@@ -31,13 +55,21 @@ pub(crate) fn take_overlay_press(hwnd: HWND, x: i32, y: i32) -> Option<Instant> 
         {
             return None;
         }
-        overlay_presses::take(
+        let time = GetMessageTime() as u32;
+        let press = overlay_presses::take(
             &mut OVERLAY_PRESSES.lock().unwrap(),
             hwnd as usize,
-            GetMessageTime() as u32,
+            time,
             point.x,
             point.y,
-        )
+        );
+        input_debug(format_args!(
+            "WM_LBUTTONDOWN hwnd={hwnd:p} time={time} pt=({},{}) physical_match={}",
+            point.x,
+            point.y,
+            press.is_some(),
+        ));
+        press
     }
 }
 
@@ -339,18 +371,37 @@ impl Watch {
             }
             _ => {
                 let button = match message {
-                    WM_LBUTTONDOWN | WM_LBUTTONUP => MouseButton::Left,
-                    WM_RBUTTONDOWN | WM_RBUTTONUP => MouseButton::Right,
-                    WM_MBUTTONDOWN | WM_MBUTTONUP => MouseButton::Middle,
+                    WM_LBUTTONDOWN | WM_LBUTTONUP => Some(MouseButton::Left),
+                    WM_RBUTTONDOWN | WM_RBUTTONUP => Some(MouseButton::Right),
+                    WM_MBUTTONDOWN | WM_MBUTTONUP => Some(MouseButton::Middle),
+                    WM_XBUTTONDOWN | WM_XBUTTONUP if input_debug_enabled() => None,
                     _ => return,
                 };
                 let at = Instant::now();
                 // Windows may dispatch the hook in a virtualized DPI context,
                 // even though the watcher entered per-monitor mode at startup.
-                let window = PhysicalPixels::enter()
-                    .map(|_pixels| unsafe { WindowFromPoint(event.pt) })
-                    .unwrap_or(null_mut());
+                let pixels = PhysicalPixels::enter();
+                let window = if pixels.is_ok() {
+                    unsafe { WindowFromPoint(event.pt) }
+                } else {
+                    null_mut()
+                };
                 let on_overlay = unsafe { !GetPropW(window, PILL_PROPERTY).is_null() };
+                if input_debug_enabled() {
+                    let [canvas, pill, panel] = *DEBUG_WINDOWS.lock().unwrap();
+                    input_debug(format_args!(
+                        "mouse message={message:#x} button={button:?} origin={origin:?} time={} pt=({},{}) per_monitor_dpi={} hit={window:p} property={on_overlay} (hwnd, transparent, visible, bounds) canvas={:?} pill={:?} panel={:?}",
+                        event.time,
+                        event.pt.x,
+                        event.pt.y,
+                        pixels.is_ok(),
+                        debug_window(canvas),
+                        debug_window(pill),
+                        debug_window(panel),
+                    ));
+                }
+                drop(pixels);
+                let Some(button) = button else { return };
                 if message == WM_LBUTTONDOWN && on_overlay && origin == InputSource::Physical {
                     overlay_presses::record(
                         &mut OVERLAY_PRESSES.lock().unwrap(),

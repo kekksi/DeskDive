@@ -150,6 +150,7 @@ impl Owner {
         let stricter = mode.is_stricter_than(self.config.execution_mode);
         self.config.execution_mode = mode;
         if stricter && matches!(self.status.state, Running | Reviewing) {
+            input_debug(format_args!("pause reason=execution mode tightened"));
             self.interrupt(Paused).await
         } else {
             if self.dialogue.as_ref().is_some_and(|brain| brain.dormant) {
@@ -215,6 +216,7 @@ impl Owner {
     }
 
     pub(super) async fn pause_with_error(&mut self, error: impl std::fmt::Display) {
+        input_debug(format_args!("pause error={error}"));
         self.report_error(error);
         self.record_outcome(CommandOutcome::Failed);
         let _ = self.interrupt(Paused).await;
@@ -242,6 +244,12 @@ impl Owner {
         state: SessionState,
         cause: ControlError,
     ) -> Result<(), ControlError> {
+        if state == Paused {
+            input_debug(format_args!(
+                "interrupt {:?} -> Paused cause={cause}",
+                self.status.state
+            ));
+        }
         if matches!(state, Paused | Terminated | Editing) {
             self.authority.revoke();
             self.voice_grant = None;
@@ -271,7 +279,12 @@ impl Owner {
         } else {
             CommandOutcome::Cancelled
         });
-        if drained.is_err() && state != Terminated {
+        if let Err(error) = &drained
+            && state != Terminated
+        {
+            input_debug(format_args!(
+                "pause reason=interrupt cleanup failed ({error})"
+            ));
             if self.authority.is_active() {
                 self.authority.revoke();
             }

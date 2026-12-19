@@ -160,6 +160,16 @@ impl Owner {
         if self.status.review_id != Some(id) {
             return Err(ControlError::InvalidRequest("No matching review".into()));
         }
+        let expired = self
+            .pending
+            .as_ref()
+            .is_some_and(|p| Instant::now() >= p.prompt.deadline);
+        let reason = if expired {
+            "review expired"
+        } else {
+            "review cancelled"
+        };
+        input_debug(format_args!("pause reason={reason}"));
         self.interrupt(Paused).await
     }
 
@@ -190,6 +200,7 @@ impl Owner {
     }
 
     async fn refuse_withdrawn(&mut self, approval: ReviewApproval) {
+        input_debug(format_args!("pause reason=review withdrawn"));
         let _ = self.interrupt(Paused).await;
         self.finish_review(
             approval,
@@ -239,6 +250,9 @@ impl Owner {
             return;
         };
         let baseline = (pin.observation_id, pin.bounds);
+        input_debug(format_args!(
+            "review {id} accepted for recheck origin={origin:?}"
+        ));
         let mut work = self.work();
         let mut scene = self.scene();
         scene.pill = PillState::Running;
@@ -302,9 +316,20 @@ impl Owner {
                 self.execute(pending.update, reply, Some((approval, pin)));
                 return;
             }
-            Ok(Gate::Block(reason)) => Ok(ResultMsg::Failed(reason)),
-            Ok(_) => Ok(ResultMsg::Failed("Review expired".into())),
-            Err(err) => Err(err),
+            Ok(Gate::Block(reason)) => {
+                input_debug(format_args!("pause reason=drift ({reason})"));
+                Ok(ResultMsg::Failed(reason))
+            }
+            Ok(_) => {
+                input_debug(format_args!(
+                    "pause reason=review expired or authorization lost"
+                ));
+                Ok(ResultMsg::Failed("Review expired".into()))
+            }
+            Err(err) => {
+                input_debug(format_args!("pause reason=review recheck error"));
+                Err(err)
+            }
         };
         let _ = self.interrupt(Paused).await;
         self.finish_review(approval, Some(reply), result);
