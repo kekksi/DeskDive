@@ -520,6 +520,15 @@ fn recheck_pixels(before: &Observation, after: &Observation, target_roi: Option<
         || before.active_window != after.active_window
         || before.frame.dimensions() != after.frame.dimensions()
     {
+        crate::diagnostics::input_debug(format_args!(
+            "recheck block=meta bounds={} monitors={} active={} dims={} before_active={:?} after_active={:?}",
+            before.bounds == after.bounds,
+            before.monitors == after.monitors,
+            before.active_window == after.active_window,
+            before.frame.dimensions() == after.frame.dimensions(),
+            before.active_window,
+            after.active_window,
+        ));
         return Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into());
     }
     let (w, h) = before.frame.dimensions();
@@ -562,6 +571,9 @@ fn recheck_pixels(before: &Observation, after: &Observation, target_roi: Option<
                 top = top.min(row);
                 bottom = bottom.max(row + 1);
                 if right - left > 2 || bottom - top > 48 {
+                    crate::diagnostics::input_debug(format_args!(
+                        "recheck block=pixels region=({x},{y},{width},{height}) primary={primary:?} box=({left},{top})-({right},{bottom}) changed={changed}"
+                    ));
                     return Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into());
                 }
             }
@@ -570,6 +582,9 @@ fn recheck_pixels(before: &Observation, after: &Observation, target_roi: Option<
     if changed == 0 || (bottom - top >= 4 && changed == (right - left) * (bottom - top)) {
         Gate::Allow
     } else {
+        crate::diagnostics::input_debug(format_args!(
+            "recheck block=pixels-final box=({left},{top})-({right},{bottom}) changed={changed}"
+        ));
         Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into())
     }
 }

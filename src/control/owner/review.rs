@@ -264,10 +264,15 @@ impl Owner {
                     .clone()
                     .filter(|o| (o.observation_id, o.bounds) == baseline)
                 else {
+                    input_debug(format_args!(
+                        "recheck block=baseline last={:?} baseline={baseline:?}",
+                        work.last.as_ref().map(|o| (o.observation_id, o.bounds))
+                    ));
                     return Ok(Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into()));
                 };
                 let after = work.capture(work.capture_request.clone()).await?;
                 if !on_display(&pin, &after.monitors) {
+                    input_debug(format_args!("recheck block=on_display"));
                     return Ok(Gate::Block(crate::ui_copy::ERR_DRIFT_CANCELLED.into()));
                 }
                 let gate = gate::recheck(&before, &after, &pin);
